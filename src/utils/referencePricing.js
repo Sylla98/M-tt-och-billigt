@@ -280,6 +280,7 @@ export function priceShoppingListWithReference(groupedShoppingList) {
       pricedItems.push({
         displayName: item.displayName,
         ...(item.priceKey ? { priceKey: item.priceKey } : {}),
+        ...(item.ingredientId ? { ingredientId: item.ingredientId } : {}),
         ...(result.packageLabel ? { packageLabel: result.packageLabel } : {}),
         requiredQuantity: item.quantity,
         requiredUnit: item.unit,

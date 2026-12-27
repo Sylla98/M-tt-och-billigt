@@ -21,6 +21,7 @@ import {
   buildFreshTips,
   buildRecipeOccurrences,
 } from '@/utils/selectRecipes'
+import { parseExclusions, hasExclusions } from '@/utils/exclusions'
 
 // ─── Portionsberäkning ────────────────────────────────────────────────────────
 // Vuxenekvivalent-modell: alla äter samma antal måltider per dag, men ett
@@ -70,6 +71,12 @@ function validateInput(body) {
   if (typeof pantry !== 'string' || pantry.length > 500) errors.push('Skafferiet är för långt')
   if (![5, 7, 10, 14].includes(numberOfDishes)) errors.push('Ogiltigt antal rätter')
 
+  // "Uteslut ingredienser" (frivilligt): bara kända id:n, och bara med besökarens uttryckliga samtycke
+  // till just den funktionen (exclusionConsent === true). Statistiksamtycket används inte här.
+  const parsed = parseExclusions(body.exclusions)
+  if (!parsed.ok) errors.push(parsed.error)
+  else if (hasExclusions(parsed.value) && body.exclusionConsent !== true) errors.push('Samtycke krävs för att utesluta ingredienser')
+
   return errors
 }
 
@@ -110,6 +117,9 @@ export async function POST(request) {
     }
 
     const { adults, children, duration, budget, foodTypes, pantry, numberOfDishes } = body
+    // Uteslutningarna (validerade ovan) loggas aldrig och sparas inte på servern. De används bara för
+    // att välja recept i det här anropet och skickas tillbaka i svaret så att Byt rätt kan följa dem.
+    const exclusions = parseExclusions(body.exclusions).value
     const days = durationToDays(duration)
     const requiredServings = calculateRequiredServings(adults, children, days)
 
@@ -119,7 +129,7 @@ export async function POST(request) {
     }
 
     // ── 1. Välj recept lokalt ──────────────────────────────────────────────
-    const selection = selectRecipes({ foodTypes, numberOfDishes, pantry, budget, requiredServings })
+    const selection = selectRecipes({ foodTypes, numberOfDishes, pantry, budget, requiredServings, exclusions })
     if (!selection.ok) {
       return Response.json({ error: selection.error }, { status: 422 })
     }
@@ -194,6 +204,8 @@ export async function POST(request) {
         budgetDifference,
         isWithinBudget,
       },
+      // Bara när besökaren har valt uteslutningar (med samtycke). Utan val är svaret som tidigare.
+      ...(hasExclusions(exclusions) ? { exclusions } : {}),
     }
 
     const elapsedMs = Date.now() - startTime

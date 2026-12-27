@@ -42,6 +42,10 @@ const root = process.cwd()
 const { POST } = await import(`${root}/src/app/api/meal-plan/route.js`)
 const sel = await import(`${root}/src/utils/selectRecipes.js`)
 const { RECIPES } = await import(`${root}/src/data/recipes.js`)
+const { RECIPE_VARIANTS } = await import(`${root}/src/data/recipeVariants.js`)
+// Ett recept-id kan också vara en receptvariant (src/data/recipeVariants.js). Den ingår bara i planer med
+// uteslutningar, så skriptet skapar då planen med variantens `designedFor`.
+const findRecipe = (x) => RECIPES.find((r) => r.id === x) || RECIPE_VARIANTS.find((r) => r.id === x)
 const { REFERENCE_PRICES, GENERIC_CATEGORY_PRICES } = await import(`${root}/src/data/referencePrices.js`)
 const { findReferenceProduct, normalizeIngredientName } = await import(`${root}/src/utils/referencePricing.js`)
 const { getIngredientRule } = await import(`${root}/src/utils/ingredientRules.js`)
@@ -56,7 +60,7 @@ if (!id) {
 
 const errors = []
 const notes = []
-const recipe = RECIPES.find((r) => r.id === id)
+const recipe = findRecipe(id)
 if (!recipe) {
   console.error(`Okänt recept-id: ${id}`)
   process.exit(1)
@@ -69,6 +73,7 @@ const input = {
   foodTypes: foodTypesArg ? foodTypesArg.split(',') : [],
   pantry: '',
   numberOfDishes: +dishes,
+  ...(recipe.variantOf ? { exclusions: recipe.designedFor, exclusionConsent: true } : {}),
 }
 
 // ── Hjälpfunktioner (egen uträkning, inte appens prismotor) ─────────────────
@@ -124,7 +129,7 @@ function independentCheck(label, planLike, focus = null) {
     for (const ing of r.ingredients) {
       // priceKey läses ur RECEPTDATAN (källan), inte ur appens utdata: tappar appen priceKey någonstans på
       // vägen (skalning, inköpsrader, prissättning) matchar raden inte och felet upptäcks.
-      const source = RECIPES.find((x) => x.id === sel.getBaseRecipeId(r.id))?.ingredients.find((i) => i.name === ing.name)
+      const source = findRecipe(sel.getBaseRecipeId(r.id))?.ingredients.find((i) => i.name === ing.name)
       const priceKey = source ? source.priceKey : ing.priceKey
       const key = `${norm(ing.name)}|${priceKey || ''}|${famOf(ing.unit)}`
       const e = occ.get(key) || { names: new Set(), v: 0, byUnit: {}, priceKey }
@@ -180,9 +185,14 @@ function independentCheck(label, planLike, focus = null) {
 
 // ── 1. Recept och bildfil ───────────────────────────────────────────────────
 console.log(`RECEPT: ${recipe.id} – ${recipe.name} (baseServings ${recipe.baseServings}, ${recipe.ingredients.length} ingredienser, ${recipe.instructions.length} steg)`)
-if (recipe.image !== `/recipe-images/${recipe.id}.jpg`) errors.push(`image är "${recipe.image}", konventionen är "/recipe-images/${recipe.id}.jpg"`)
 const imagePath = `${root}/public${recipe.image}`
-if (!fs.existsSync(imagePath)) {
+if (recipe.variantOf) {
+  if (recipe.image !== null) errors.push(`varianten ska ha image: null (originalets bild visar det som tagits bort), har "${recipe.image}"`)
+  else console.log(`BILD: varianten har avsiktligt ingen bild (original: ${recipe.variantOf}). Platshållaren kontrolleras i webbläsare.`)
+  console.log(`VARIANT AV: ${recipe.variantOf} – ${recipe.variantLabel}. Planen skapas med uteslutningarna ${JSON.stringify(recipe.designedFor)}.`)
+} else if (recipe.image !== `/recipe-images/${recipe.id}.jpg`) {
+  errors.push(`image är "${recipe.image}", konventionen är "/recipe-images/${recipe.id}.jpg"`)
+} else if (!fs.existsSync(imagePath)) {
   errors.push(`bildfilen saknas: public${recipe.image} (appen visar då bara en textplatshållare)`)
 } else {
   const kb = Math.round(fs.statSync(imagePath).size / 1000)
@@ -270,14 +280,20 @@ const planGeneric = check.rows.filter((r) => r.exp.generic && !ownBase.some((n) 
 
 // ── 5. Byt rätt: konsekvens (delad kod) + oberoende kontroll ────────────────
 console.log('\nBYT RÄTT – kostnadsskillnad för hela planen:')
-const reference = RECIPES.find((r) => r.id === slots.find((s) => s !== id))
-const alt = sel.selectSwapAlternatives({
+const reference = findRecipe(slots.find((s) => s !== id))
+const altEntry = sel.selectSwapAlternatives({
   foodTypes: plan.foodTypes,
   excludeIds: slots,
   pantryTerms: sel.parsePantryTerms(plan.pantry),
   budgetPerServing: plan.pricing.budget / plan.totalServings,
   referenceRecipe: reference,
-})[0].recipe
+  exclusions: plan.exclusions || null,
+})[0]
+if (!altEntry) {
+  console.error('\nByt rätt har inga alternativ för den här planen (uteslutningarna lämnar inga fler recept). Välj färre rätter (6:e argumentet).')
+  process.exit(1)
+}
+const alt = altEntry.recipe
 const delta = (occurrences, replaced, next, currentTotal) => sel.calculateSwapCostDelta({
   occurrences, replacedBaseId: replaced, newRecipeId: next, pantryText: plan.pantry,
   budget: plan.pricing.budget, currentTotalCost: currentTotal,

@@ -5,6 +5,8 @@
 
 import { RECIPES } from '@/data/recipes'
 import { HISTORICAL_RECIPES } from '@/data/historicalRecipes'
+import { RECIPE_VARIANTS } from '@/data/recipeVariants'
+import { applyExclusions, hasExclusions, recipeFamilyId } from '@/utils/exclusions'
 import { resolveReferenceProduct, normalizeIngredientName, priceShoppingListWithReference } from '@/utils/referencePricing'
 import { scaleIngredient } from '@/utils/portionScaling'
 
@@ -293,8 +295,9 @@ export function buildShoppingItems(scaledRecipes, pantryText) {
       if (inPantry) continue
 
       const base = toBase(ing.quantity, ing.unit)
-      // Olika produkter (priceKey) slås aldrig ihop, även om namn och enhetsfamilj är lika.
-      const key = `${normName}|${ing.priceKey || ''}|${base.family}`
+      // Olika produkter (priceKey) slås aldrig ihop, även om namn och enhetsfamilj är lika. Inte heller olika
+      // ingredienser i ingrediensregistret (ingredientId), så att en inköpsrad alltid hör till en bedömd ingrediens.
+      const key = `${normName}|${ing.priceKey || ''}|${ing.ingredientId || ''}|${base.family}`
 
       if (merged.has(key)) {
         const row = merged.get(key)
@@ -319,6 +322,7 @@ export function buildShoppingItems(scaledRecipes, pantryText) {
           unit: base.unit,
           category: ing.category || 'pantry',
           ...(ing.priceKey ? { priceKey: ing.priceKey } : {}),
+          ...(ing.ingredientId ? { ingredientId: ing.ingredientId } : {}),
           ...(base.family === 'sked' ? { exactMl: base.value * SPOON_TO_ML[base.unit] } : {}),
         })
       }
@@ -355,8 +359,17 @@ export function parsePantryTerms(pantryText) {
  * Väljer recept efter användarens val.
  * Returnerar { ok: true, recipes } eller { ok: false, error }.
  */
-export function selectRecipes({ foodTypes, numberOfDishes, pantry, budget, requiredServings }) {
-  let pool = filterByDiet(RECIPES, foodTypes || [])
+/**
+ * Recepten som passar kostvalet och uteslutningarna, med varianter där de behövs. Används både vid
+ * planering och för att visa hur många rätter som passar i formuläret.
+ */
+export function eligibleRecipes({ foodTypes, exclusions }) {
+  return applyExclusions(filterByDiet(RECIPES, foodTypes || []), exclusions)
+}
+
+export function selectRecipes({ foodTypes, numberOfDishes, pantry, budget, requiredServings, exclusions = null }) {
+  // Uteslutningar är ett hårt filter som aldrig lättas: recept vars innehåll inte är dokumenterat väljs bort.
+  let pool = eligibleRecipes({ foodTypes, exclusions })
 
   // Familjevänligt ska vara ett HÅRT filter, inte bara en poängbonus –
   // annars kan icke-familjevänliga recept ändå väljas om de vinner på
@@ -372,6 +385,7 @@ export function selectRecipes({ foodTypes, numberOfDishes, pantry, budget, requi
   }
 
   if (pool.length < numberOfDishes) {
+    if (hasExclusions(exclusions)) return { ok: false, error: tooFewWithExclusionsMessage(pool.length, numberOfDishes), available: pool.length }
     return {
       ok: false,
       error:
@@ -399,6 +413,16 @@ export function selectRecipes({ foodTypes, numberOfDishes, pantry, budget, requi
   }
 
   return { ok: true, selected, remaining }
+}
+
+/** Beskedet när uteslutningarna lämnar för få rätter. Uteslutningarna lättas aldrig. */
+export function tooFewWithExclusionsMessage(available, requested) {
+  if (available === 0) {
+    return 'Inga rätter i receptbiblioteket uppfyller just nu alla dina uteslutningar med det underlag vi har. ' +
+      'Vi tar aldrig med recept där vi saknar uppgifter om innehållet. Ta bort någon uteslutning för att kunna skapa en plan.'
+  }
+  return `Med dina uteslutningar och kostval finns just nu ${available} ${available === 1 ? 'rätt' : 'rätter'} där vi har uppgifter om alla ingredienser. ` +
+    `Du valde ${requested} rätter. Välj färre rätter eller färre uteslutningar. Vi tar aldrig med recept där vi saknar uppgifter om innehållet.`
 }
 
 /**
@@ -491,9 +515,14 @@ export function buildRecipeOccurrences(scaledRecipes) {
       servedWith: r.servedWith,
       fridgeStorage: r.fridgeStorage,
       freezerStorage: r.freezerStorage,
-      ingredients: r.ingredients.map((ing) => ({ name: ing.name, quantity: ing.quantity, unit: ing.unit, ...(ing.priceKey ? { priceKey: ing.priceKey } : {}) })),
+      ingredients: r.ingredients.map((ing) => ({
+        name: ing.name, quantity: ing.quantity, unit: ing.unit,
+        ...(ing.priceKey ? { priceKey: ing.priceKey } : {}),
+        ...(ing.ingredientId ? { ingredientId: ing.ingredientId } : {}),
+      })),
       instructions: r.instructions,
       image: r.image,
+      ...(r.variantOf ? { variantOf: r.variantOf, variantLabel: r.variantLabel } : {}),
     }
   })
 }
@@ -507,8 +536,9 @@ export function buildRecipeOccurrences(scaledRecipes) {
 /**
  * Väljer alternativa recept för en receptplats som ska bytas ut. Kandidaterna är HELA det aktiva
  * receptutbudet (RECIPES) utom recept som redan ingår i planen (`excludeIds`, vilket också är receptet
- * som byts ut). Det enda som får dölja ett recept är att planen är vegetarisk: då visas bara
- * vegetariska recept (samma regel som filterByDiet vid planering).
+ * som byts ut). Bara två saker får dölja ett recept: att planen är vegetarisk (då visas bara
+ * vegetariska recept, samma regel som filterByDiet vid planering) och planens uteslutningar (samma hårda
+ * regel som vid planering, se src/utils/exclusions.js; en variant ersätter originalet där den behövs).
  *
  * Allt annat är rangordning, inte filtrering: familjevänligt, skafferi, budget (poängen i scoreRecipe),
  * kött & grönt (icke-vegetariska först), samt litet avdrag för skillnad i pris och tid mot receptet som
@@ -518,11 +548,15 @@ export function buildRecipeOccurrences(scaledRecipes) {
  *
  * Urvalet när planen först skapas (selectRecipes) påverkas inte av detta.
  */
-export function selectSwapAlternatives({ foodTypes, excludeIds = [], budgetPerServing = null, pantryTerms = [], referenceRecipe = null }) {
+export function selectSwapAlternatives({ foodTypes, excludeIds = [], budgetPerServing = null, pantryTerms = [], referenceRecipe = null, exclusions = null }) {
   const types = foodTypes || []
   let pool = RECIPES
   if (types.includes('vegetariskt')) pool = pool.filter((r) => r.dietTypes.includes('vegetarisk'))
-  pool = pool.filter((r) => !excludeIds.includes(r.id))
+  // Uteslutningar: samma hårda regel som när planen skapas (varianter där de behövs, annars bort).
+  pool = applyExclusions(pool, exclusions)
+  // Recept som redan finns i planen, även som variant (en variant och dess original är samma receptplats).
+  const familiesInPlan = new Set(excludeIds.map((id) => recipeFamilyId(findPlanRecipe(id)) || id))
+  pool = pool.filter((r) => !familiesInPlan.has(recipeFamilyId(r)))
 
   const scored = pool.map((recipe) => {
     let score = scoreRecipe(recipe, { foodTypes: types, pantryTerms, budgetPerServing })
@@ -583,12 +617,13 @@ export function calculateSwapCostDelta({ occurrences, replacedBaseId, newRecipeI
 }
 
 /**
- * Receptet för en receptplats i en BEFINTLIG plan: det aktiva biblioteket först, därefter historiska
- * recept (borttagna ur biblioteket, se src/data/historicalRecipes.js) så att en sparad plan kan
- * återställas. Används aldrig för att välja recept till nya planer eller Byt rätt-alternativ.
+ * Receptet för en receptplats i en BEFINTLIG plan: det aktiva biblioteket först, därefter förberedda
+ * receptvarianter (src/data/recipeVariants.js, väljs bara via uteslutningar) och sist historiska recept
+ * (borttagna ur biblioteket, se src/data/historicalRecipes.js) så att en sparad plan kan återställas.
+ * Används aldrig för att välja recept till nya planer eller Byt rätt-alternativ.
  */
 export function findPlanRecipe(id) {
-  return RECIPES.find((r) => r.id === id) || HISTORICAL_RECIPES.find((r) => r.id === id) || null
+  return RECIPES.find((r) => r.id === id) || RECIPE_VARIANTS.find((r) => r.id === id) || HISTORICAL_RECIPES.find((r) => r.id === id) || null
 }
 
 /**

@@ -25,7 +25,7 @@ const { buildShoppingItems, groupItemsByCategory, rebuildPlanData } = sel
 
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const TEST_ID = 'test-kruka'
-const FRESH = { name: 'Färsk basilika', quantity: 10, unit: 'g', category: 'vegetables', priceKey: 'farsk-basilika' }
+const FRESH = { name: 'Färsk basilika', ingredientId: 'farsk-basilika', quantity: 10, unit: 'g', category: 'vegetables', priceKey: 'farsk-basilika' }
 const TEST_RECIPE = {
   id: TEST_ID, name: 'TESTRECEPT', description: 'test', baseServings: 4, dietTypes: ['blandkost'], familyFriendly: true, activeTimeMinutes: 10,
   totalTimeMinutes: 20, tags: [], proteinType: 'vegetariskt', carbohydrateType: 'pasta', freezerFriendly: false, servedWith: '', fridgeStorage: '',
@@ -173,8 +173,8 @@ describe('prissatta rader bär inköpsenheten', () => {
 })
 
 // ── Valideraren och verifieringsskriptet, mot kopior av koden ───────────────
-const TORKAD_LINE = "      { name: 'Torkad basilika', quantity: 0.5, unit: 'tsk', category: 'pantry', priceKey: 'torkad-basilika' },\n"
-const FRESH_LINE = "      { name: 'Färsk basilika', quantity: 10, unit: 'g', category: 'vegetables', priceKey: 'farsk-basilika' },\n"
+const TORKAD_LINE = "      { name: 'Torkad basilika', ingredientId: 'torkad-basilika', quantity: 0.5, unit: 'tsk', category: 'pantry', priceKey: 'torkad-basilika' },\n"
+const FRESH_LINE = "      { name: 'Färsk basilika', ingredientId: 'farsk-basilika', quantity: 10, unit: 'g', category: 'vegetables', priceKey: 'farsk-basilika' },\n"
 const PRODUCT_LINE = "  { key: 'farsk-basilika', displayName: 'TESTPRODUKT', aliases: [], packageQuantity: 30, packageUnit: 'g', estimatedPackagePrice: 40, purchaseType: 'package', packageLabel: { singular: 'kruka', plural: 'krukor' } },\n"
 
 function makeCopy({ withFreshRecipe = false, withFreshProduct = false, badLabel = false, dropLabelInRows = false } = {}) {

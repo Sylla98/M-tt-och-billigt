@@ -34,7 +34,7 @@ const recipe = (id) => RECIPES.find((r) => r.id === id)
 const KOTTFARS = 'en-riktigt-god-kottfarssas'
 const GNOCCHI = 'ugnsbakad-gnocchi-mozzarella'
 const TEST_ID = 'test-farsk-basilika'
-const FRESH_ING = { name: 'Färsk basilika', quantity: 10, unit: 'g', category: 'vegetables', priceKey: 'farsk-basilika' }
+const FRESH_ING = { name: 'Färsk basilika', ingredientId: 'farsk-basilika', quantity: 10, unit: 'g', category: 'vegetables', priceKey: 'farsk-basilika' }
 const TEST_FRESH_RECIPE = {
   id: TEST_ID, name: 'TESTRECEPT med färsk basilika', description: 'test', baseServings: 4, dietTypes: ['blandkost'], familyFriendly: true,
   activeTimeMinutes: 10, totalTimeMinutes: 20, tags: [], proteinType: 'vegetariskt', carbohydrateType: 'pasta', freezerFriendly: false,
@@ -68,7 +68,7 @@ describe('redaktionella receptval är pinnade', () => {
   test('en-riktigt-god-kottfarssas: ingen färsk basilika (Elis beslut 2026-11-03), torkad kvar i tsk med priceKey', () => {
     const r = recipe(KOTTFARS)
     assert.ok(!r.ingredients.some((i) => /färsk/i.test(i.name)), 'ingen färsk ingrediens')
-    assert.deepEqual({ ...r.ingredients.find((i) => i.name === 'Torkad basilika') }, { name: 'Torkad basilika', quantity: 0.5, unit: 'tsk', category: 'pantry', priceKey: 'torkad-basilika' })
+    assert.deepEqual({ ...r.ingredients.find((i) => i.name === 'Torkad basilika') }, { name: 'Torkad basilika', ingredientId: 'torkad-basilika', quantity: 0.5, unit: 'tsk', category: 'pantry', priceKey: 'torkad-basilika' })
     assert.equal(r.baseServings, 4)
     const text = [r.description, r.servedWith, ...r.instructions].join(' ')
     assert.doesNotMatch(text, /färsk/i, 'inga omnämnanden av färsk basilika i beskrivning, servering eller steg')
@@ -79,7 +79,7 @@ describe('redaktionella receptval är pinnade', () => {
 
   test('ugnsbakad-gnocchi-mozzarella: "Basilika" är förtydligad till "Torkad basilika" (ingrediens och steg)', () => {
     const r = recipe(GNOCCHI)
-    assert.deepEqual({ ...r.ingredients.find((i) => /basilika/i.test(i.name)) }, { name: 'Torkad basilika', quantity: 1, unit: 'tsk', category: 'pantry', priceKey: 'torkad-basilika' })
+    assert.deepEqual({ ...r.ingredients.find((i) => /basilika/i.test(i.name)) }, { name: 'Torkad basilika', ingredientId: 'torkad-basilika', quantity: 1, unit: 'tsk', category: 'pantry', priceKey: 'torkad-basilika' })
     assert.ok(r.instructions.some((s) => /torkad basilika/.test(s)))
     assert.ok(!RECIPES.some((x) => x.ingredients.some((i) => i.name === 'Basilika')), 'ingen oförtydligad "Basilika" kvar i biblioteket')
   })
@@ -273,8 +273,8 @@ describe('Byt rätt med färsk och torkad basilika', () => {
 
 // ── Valideraren och verifieringsskriptet, mot kopior där ett recept har färsk basilika ──
 // (Inget recept i biblioteket har det idag, så en kopia av koden får en färsk ingrediens inlagd.)
-const TORKAD_LINE = "      { name: 'Torkad basilika', quantity: 0.5, unit: 'tsk', category: 'pantry', priceKey: 'torkad-basilika' },\n"
-const FRESH_LINE = "      { name: 'Färsk basilika', quantity: 10, unit: 'g', category: 'vegetables', priceKey: 'farsk-basilika' },\n"
+const TORKAD_LINE = "      { name: 'Torkad basilika', ingredientId: 'torkad-basilika', quantity: 0.5, unit: 'tsk', category: 'pantry', priceKey: 'torkad-basilika' },\n"
+const FRESH_LINE = "      { name: 'Färsk basilika', ingredientId: 'farsk-basilika', quantity: 10, unit: 'g', category: 'vegetables', priceKey: 'farsk-basilika' },\n"
 
 function makeCopy({ injectFresh = false, ignorePriceKey = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-basil-'))

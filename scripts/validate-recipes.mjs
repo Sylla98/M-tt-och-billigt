@@ -11,6 +11,8 @@ import { RECIPES } from '../src/data/recipes.js'
 import { REFERENCE_PRICES } from '../src/data/referencePrices.js'
 import { getIngredientRule, shouldShowAsDl } from '../src/utils/ingredientRules.js'
 import { scaleIngredient } from '../src/utils/portionScaling.js'
+import { INGREDIENTS, ALLERGEN_GROUPS, FOODS } from '../src/data/ingredients.js'
+import { RECIPE_VARIANTS } from '../src/data/recipeVariants.js'
 
 const VALID_CATEGORIES = ['meat', 'dairy', 'vegetables', 'canned', 'pasta', 'pantry']
 const VALID_UNITS = ['g', 'kg', 'ml', 'l', 'dl', 'cl', 'st', 'msk', 'tsk', 'krm']
@@ -93,6 +95,12 @@ for (const [i, r] of RECIPES.entries()) {
         else if (!REFERENCE_PRICES.some((p) => p.key === ing.priceKey))
           warnings.push(`${label}: "${ing.name}" har priceKey "${ing.priceKey}" men ingen produkt med den nyckeln finns i referencePrices.js (saknat prisunderlag: generiskt kategoripris används)`)
       }
+      // ingredientId: uttrycklig koppling till ingrediensregistret (src/data/ingredients.js), som
+      // "Uteslut ingredienser" bedömer allergener och livsmedel utifrån. Namnet måste vara registrets namn.
+      const entry = INGREDIENTS.find((e) => e.id === ing.ingredientId)
+      if (!ing.ingredientId) errors.push(`${label}: "${ing.name}" saknar ingredientId (ingrediensregistret)`)
+      else if (!entry) errors.push(`${label}: "${ing.name}" har ingredientId "${ing.ingredientId}" som inte finns i src/data/ingredients.js`)
+      else if (entry.name !== ing.name) errors.push(`${label}: "${ing.name}" pekar på registerposten "${entry.name}" (namnen måste vara lika)`)
       if (!ing.category) errors.push(`${label}: "${ing.name}" saknar kategori`)
       else if (!VALID_CATEGORIES.includes(ing.category))
         errors.push(`${label}: "${ing.name}" har ogiltig kategori "${ing.category}"`)
@@ -163,6 +171,49 @@ for (const [name, familyMap] of nameToUnits.entries()) {
   if (familyMap.size > 1) {
     const families = [...familyMap.keys()].join(', ')
     errors.push(`Ingrediensen "${name}" förekommer med inkompatibla enhetsfamiljer i olika recept: ${families}`)
+  }
+}
+
+// ── Ingrediensregistret (src/data/ingredients.js) ───────────────────────────
+{
+  const groupIds = ALLERGEN_GROUPS.map((g) => g.id)
+  const foodIds = new Set(FOODS.map((f) => f.id))
+  const seen = new Set()
+  for (const e of INGREDIENTS) {
+    if (seen.has(e.id)) errors.push(`Ingrediensregistret: dubblerat id "${e.id}"`)
+    seen.add(e.id)
+    if (!['identitet', 'referensprodukt', 'okant'].includes(e.basis)) errors.push(`Ingrediensregistret: "${e.id}" har ogiltig basis "${e.basis}"`)
+    for (const g of groupIds) {
+      if (!['innehaller', 'innehaller-inte', 'okant'].includes(e.allergens?.[g])) errors.push(`Ingrediensregistret: "${e.id}" saknar giltigt läge för ${g}`)
+    }
+    for (const f of e.foods || []) if (!foodIds.has(f)) errors.push(`Ingrediensregistret: "${e.id}" har okänt livsmedel "${f}"`)
+    if (e.foodsUnknown !== 'alla') for (const f of e.foodsUnknown || []) if (!foodIds.has(f)) errors.push(`Ingrediensregistret: "${e.id}" har okänt livsmedel "${f}"`)
+    if (e.basis === 'referensprodukt') {
+      const r = e.reference || {}
+      if (!r.product || !r.url || !r.checked || !r.ingredientsText) errors.push(`Ingrediensregistret: "${e.id}" saknar produkt, källa, kontrolldatum eller ingrediensförteckning`)
+    }
+    if (e.basis === 'okant' && Object.values(e.allergens).includes('innehaller-inte')) errors.push(`Ingrediensregistret: "${e.id}" är okänd men anger "innehaller-inte"`)
+    if (!['ej-kontrollerad', 'ingen-markning-i-kallan', 'markt'].includes(e.traces?.status)) errors.push(`Ingrediensregistret: "${e.id}" saknar spårmärkningsstatus`)
+  }
+}
+
+// ── Receptvarianter (src/data/recipeVariants.js) ────────────────────────────
+// En variant är ett komplett recept som bara används via uteslutningar. Samma krav på ingredienser och steg
+// som för vanliga recept; varianten har ingen bild (originalets bild visar det som tagits bort).
+for (const v of RECIPE_VARIANTS) {
+  const label = `variant ${v.id}`
+  if (!RECIPES.some((r) => r.id === v.variantOf)) errors.push(`${label}: originalet "${v.variantOf}" finns inte`)
+  if (RECIPES.some((r) => r.id === v.id || r.name === v.name)) errors.push(`${label}: id eller namn krockar med ett recept`)
+  if (RECIPE_VARIANTS.filter((x) => x.id === v.id).length > 1) errors.push(`${label}: dubblerat id`)
+  if (!v.variantLabel) errors.push(`${label}: saknar variantLabel`)
+  if (v.image !== null) errors.push(`${label}: ska ha image: null (originalets bild visar det som tagits bort)`)
+  if (!Array.isArray(v.instructions) || v.instructions.length < 2) errors.push(`${label}: för få steg`)
+  for (const ing of v.ingredients || []) {
+    const entry = INGREDIENTS.find((e) => e.id === ing.ingredientId)
+    if (!entry || entry.name !== ing.name) errors.push(`${label}: "${ing.name}" saknar giltigt ingredientId`)
+    if (!(ing.quantity > 0) || !VALID_UNITS.includes(ing.unit) || !VALID_CATEGORIES.includes(ing.category)) errors.push(`${label}: "${ing.name}" har ogiltig mängd, enhet eller kategori`)
+    const base = RECIPES.flatMap((r) => r.ingredients).find((x) => x.name === ing.name)
+    if (base && unitFamily(base.unit) !== unitFamily(ing.unit)) errors.push(`${label}: "${ing.name}" har annan enhetsfamilj än i biblioteket`)
   }
 }
 
