@@ -65,7 +65,9 @@ export function buildDisplay(item) {
 }
 
 // Listan som vanlig text: en rad per vara som inte är avbockad, grupperad per kategori.
-export function shoppingListText(categories, checked = [], totalCost = null) {
+// `productNotes` (valfri): ingrediens-id → referensprodukt som bedömningen bygger på, när planen har
+// uteslutningar (se src/utils/exclusions.js). Utan den är texten exakt som tidigare.
+export function shoppingListText(categories, checked = [], totalCost = null, productNotes = null) {
   const lines = ['Inköpslista – Mätt & Billigt']
   if (totalCost != null) lines.push(`Uppskattad totalsumma: ca ${Math.round(totalCost).toLocaleString('sv-SE')} kr`)
   for (const cat of categories) {
@@ -74,7 +76,8 @@ export function shoppingListText(categories, checked = [], totalCost = null) {
     lines.push('', cat.label)
     for (const item of open) {
       const { name, amount } = buildDisplay(item)
-      lines.push(`- ${name}${amount ? ` – ${amount}` : ''}`)
+      const note = productNotes && item.ingredientId ? productNotes[item.ingredientId] : null
+      lines.push(`- ${name}${amount ? ` – ${amount}` : ''}${note ? ` (bedömd utifrån ${note})` : ''}`)
     }
   }
   return lines.join('\n')

@@ -24,7 +24,8 @@ import { getIngredientRule, formatCountableIngredient, toRecipeViewLiquid } from
  * påverkas av något som händer här. Se ResultView.js för hur desktop
  * respektive mobil routas till olika beteenden.
  */
-export default function RecipeDetailModal({ recipe, onClose, returnFocusRef }) {
+// `exclusionInfo`: samma som i RecipeCard.js (bara när planen har uteslutningar).
+export default function RecipeDetailModal({ recipe, onClose, returnFocusRef, exclusionInfo = null }) {
   const closeButtonRef = useRef(null)
 
   // ── Bevara exakt scrollposition ──────────────────────────────────────
@@ -103,6 +104,9 @@ export default function RecipeDetailModal({ recipe, onClose, returnFocusRef }) {
   })
 
   const instructions = recipe.instructions || recipe.steps || []
+  const ingredientIds = (recipe.ingredients || []).map((ing) => (typeof ing === 'string' ? null : ing.ingredientId || null))
+  const references = exclusionInfo?.ok ? exclusionInfo.references || {} : {}
+  const hasReferences = ingredientIds.some((id) => id && references[id])
 
   const storage = recipe.storage ||
     [recipe.fridgeStorage && `Kyl: ${recipe.fridgeStorage}`,
@@ -161,6 +165,21 @@ export default function RecipeDetailModal({ recipe, onClose, returnFocusRef }) {
           {servedWith && (
             <p className="text-meta text-ink-light mt-0.5">{servedWith}</p>
           )}
+          {recipe.variantLabel && (
+            <p className="text-meta text-ink mt-1.5">
+              <span className="font-semibold">Anpassad variant:</span> {recipe.variantLabel}
+            </p>
+          )}
+          {exclusionInfo && !exclusionInfo.ok && (
+            <p className="text-meta text-danger font-semibold mt-1.5">
+              Uppfyller inte dina uteslutningar med nuvarande underlag. Byt rätt.
+            </p>
+          )}
+          {hasReferences && (
+            <p className="text-meta text-ink-light mt-1.5">
+              Där en produkt anges gäller bedömningen bara den produkten. Väljer du en annan, läs förpackningen.
+            </p>
+          )}
 
           <div className="grid gap-6 md:grid-cols-12 mt-6 pt-5 border-t border-line">
             <div className="md:col-span-4">
@@ -171,6 +190,11 @@ export default function RecipeDetailModal({ recipe, onClose, returnFocusRef }) {
                 {ingredients.map((ing, i) => (
                   <li key={i} className="text-sm text-ink-light leading-snug">
                     {ing}
+                    {references[ingredientIds[i]] && (
+                      <span className="block text-meta text-ink-light">
+                        Bedömd utifrån {references[ingredientIds[i]]}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>

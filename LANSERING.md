@@ -69,7 +69,9 @@ Kontrollerat:
 ## Kvar före publicering
 Underlaget står i `INTRESSEAVVAGNING.md` (version 18 november, granskad mot IMY, EDPB, LEK 9 kap. 28 § och PTS).
 
-**Verkliga hinder:** inga kvar.
+**Verkliga hinder:** inga kvar för den publicerade appen.
+
+**Uteslut ingredienser (gren `feature/uteslut-ingredienser`, inte publicerat):** före publicering behöver Elis ta ställning till de juridiska frågorna i `INTRESSEAVVAGNING.md` avsnitt 6 (uttryckligt samtycke enligt artikel 9.2 a, val som gäller andra i hushållet, Vercel och känsliga uppgifter, konsekvensbedömning och registerförteckning, ansvarsbegränsningen). Kontrollera på Preview: formuläret före och efter samtycke, en plan med uteslutningar, Byt rätt, omladdning, "Ta bort uteslutningarna", och statistiken före samtycke, efter ja, efter nej och efter återkallelse.
 
 **Återkallelse av statistiksamtycket (åtgärdat):** medan statistik är tillåten finns knappen "Ändra statistikval" fast högst upp på alla sidor. Den nås även när receptvyn eller Byt rätt är öppen och öppnar samma panel. Se `INTRESSEAVVAGNING.md`, "Återkallelse av samtycke till statistik (PTS)".
 

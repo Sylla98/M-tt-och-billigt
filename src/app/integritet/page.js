@@ -37,12 +37,16 @@ export const metadata = {
 //  - Rättslig grund, känsliga uppgifter, lagring i webbläsaren (LEK 9 kap. 28 §, PTS) och rätten
 //    att invända (IMY): förslag för ägarens granskning, se INTRESSEAVVAGNING.md.
 //  - Feedback: manuell radering senast 90 dagar (ägarens förslag; rutinen etableras av ägaren).
+//  - Uteslut ingredienser: valen kräver ett eget samtycke (InputForm.js), skickas som fasta id:n i
+//    POST-kroppen till /api/meal-plan (route.js loggar inga värden ur indata), sparas med planen i
+//    localStorage (savedPlan.js) och skickas aldrig till PostHog. Rättslig grund (uttryckligt samtycke,
+//    artikel 9.2 a) är ett förslag för ägarens granskning, se INTRESSEAVVAGNING.md avsnitt 6.
 // Ej fastställt i texten: i vilken region Vercel kör appens serverfunktion. Texten påstår därför
 // inget om den.
 
-function Section({ title, children }) {
+function Section({ title, id, children }) {
   return (
-    <section className="mt-10">
+    <section id={id} className="mt-10 scroll-mt-20">
       <h2 className="font-display font-semibold text-ink text-2xl mb-3">{title}</h2>
       <div className="space-y-3 text-ink-light leading-relaxed">{children}</div>
     </section>
@@ -183,8 +187,9 @@ export default function IntegritetPage() {
               <strong className="text-ink">Din senaste matplan</strong>: recepten, inköpslistan,
               vilka varor du har bockat av och det du fyllde i formuläret (som skafferi och
               budget, eftersom planen byggs upp igen från dem). Planen sparas när du har bett om
-              en plan, så att inköpslistan finns kvar när du handlar under planperioden. Den
-              sparas i högst 30 dagar, vilket motsvarar den längsta planperioden (en månad). En
+              en plan, så att inköpslistan finns kvar när du handlar under planperioden. Har du
+              använt ”Uteslut ingredienser” sparas även dina uteslutningar med planen (se nedan).
+              Den sparas i högst 30 dagar, vilket motsvarar den längsta planperioden (en månad). En
               äldre plan används inte och tas bort nästa gång du öppnar planeringen. Planen tas
               också bort när du väljer att skapa en ny plan.
             </li>
@@ -200,13 +205,15 @@ export default function IntegritetPage() {
         <Section title="Dina matplaner och uppgifter i formuläret">
           <p>
             Det du fyller i (antal vuxna och barn, period, budget, kostval, skafferi och antal
-            rätter) skickas till appens egen server för att matplanen ska kunna räknas ut. Planen
+            rätter, och dina uteslutningar om du använder den funktionen) skickas till appens egen
+            server för att matplanen ska kunna räknas ut. Planen
             skapas från appens egna receptbibliotek. Ingen AI-tjänst eller annan extern part
             anropas för att skapa planen.
           </p>
           <p>
-            Appen frågar inte efter uppgifter om hälsa. Skriv därför bara matvaror i
-            skafferifältet, och inga uppgifter om till exempel allergier eller sjukdomar.
+            Skafferifältet är bara till för matvaror. Skriv inga uppgifter om hälsa där, till
+            exempel om allergier eller sjukdomar. Vill du välja bort allergener eller ingredienser
+            finns den frivilliga funktionen ”Uteslut ingredienser”, som beskrivs nedan.
           </p>
           <p>
             Appens server sparar inte det du fyller i eller din färdiga plan i någon databas och
@@ -214,6 +221,43 @@ export default function IntegritetPage() {
             beskrivningen ovan. För att skydda tjänsten mot överbelastning håller servern en
             tillfällig räknare per IP-adress i sitt minne. Den gäller de senaste tio minuterna,
             rensas bort efterhand och sparas aldrig i någon databas eller logg.
+          </p>
+        </Section>
+
+        <Section title="Uteslut ingredienser (frivilligt)" id="uteslut-ingredienser">
+          <p>
+            I planeringen kan du välja bort allergengrupper, till exempel gluten eller
+            mjölkprotein, och enskilda ingredienser. Valen kan visa att du eller någon i hushållet
+            har en allergi eller annan överkänslighet. Det är uppgifter om hälsa, som är
+            känsliga personuppgifter. Därför används funktionen bara om du kryssar i ett eget
+            samtycke till just den. Det är skilt från valet om statistik.
+          </p>
+          <p>
+            <strong className="text-ink">Så används valen:</strong> när du skapar planen skickas
+            valen som fasta koder till appens server, som bara använder dem för att välja recept i
+            den uträkningen. Servern sparar dem inte och skriver inte in dem i sina loggar. I din
+            webbläsare sparas valen tillsammans med planen, i högst 30 dagar, så att Byt rätt
+            följer dem och så att planen kan kontrolleras mot dem när du kommer tillbaka. Det du
+            skriver i sökfältet stannar i webbläsaren. Valen skickas aldrig till statistiken
+            (PostHog) och läggs aldrig i en webbadress.
+          </p>
+          <p>
+            <strong className="text-ink">Återkalla samtycket:</strong> avmarkera rutan i
+            formuläret innan du skapar planen, eller välj ”Ta bort uteslutningarna (återkalla
+            samtycket)” i din plan. Då tas valen bort ur planen i webbläsaren. ”Ny plan” tar bort
+            hela planen. Du behöver inte använda funktionen för att använda appen.
+          </p>
+          <p>
+            <strong className="text-ink">Begränsningar:</strong> funktionen lovar inte att maten
+            är fri från allergener. Ett recept tas bara med om vi har uppgifter om innehållet i
+            alla dess ingredienser. Sammansatta varor, som curry eller tortillabröd, bedöms utifrån
+            en namngiven produkt som visas i receptet och inköpslistan, och saknas uppgifter väljs
+            receptet bort. Spårmärkning (”kan innehålla spår av”) är inte kontrollerad. Läs alltid
+            förpackningen på det du köper.
+          </p>
+          <p>
+            <strong className="text-ink">Rättslig grund:</strong> ditt uttryckliga samtycke
+            (artikel 9.2 a och 6.1 a i dataskyddsförordningen).
           </p>
         </Section>
 
@@ -306,6 +350,12 @@ export default function IntegritetPage() {
               inte på servern. Grund: <strong className="text-ink">intresseavvägning</strong>.
             </li>
             <li>
+              <strong className="text-ink">Uteslut ingredienser:</strong> att välja recept utan
+              det du har valt bort, när planen skapas och i Byt rätt. Grund:{' '}
+              <strong className="text-ink">ditt uttryckliga samtycke</strong>, som du kan
+              återkalla när som helst. Utan samtycke används funktionen inte.
+            </li>
+            <li>
               <strong className="text-ink">Spara plan och statistikval på din enhet:</strong>{' '}
               att din plan och dina avbockningar finns kvar och att ditt val om statistik
               respekteras. Uppgifterna lämnar inte din enhet. Grund:{' '}
@@ -333,8 +383,9 @@ export default function IntegritetPage() {
             varför.
           </p>
           <p>
-            Vissa delar kan du dessutom styra själv: statistiken med ”Ändra val för statistik”
-            och den sparade planen med ”Ny plan”. Att din IP-adress tas emot när en sida levereras
+            Vissa delar kan du dessutom styra själv: statistiken med ”Ändra val för statistik”,
+            uteslutningarna med ”Ta bort uteslutningarna (återkalla samtycket)” och den sparade
+            planen med ”Ny plan”. Att din IP-adress tas emot när en sida levereras
             går däremot inte att undvika medan du använder appen.
           </p>
         </Section>
@@ -346,8 +397,8 @@ export default function IntegritetPage() {
             beskrivs här. Med ”vi” på den här sidan menas Elis Sylla Sundin.
           </p>
           <p>
-            Du kan när som helst ta tillbaka ditt samtycke till statistik utan att det påverkar
-            appen. Statistiken är avsedd att inte kunna kopplas till dig som person, men om du vill
+            Du kan när som helst ta tillbaka ditt samtycke till statistik eller till Uteslut
+            ingredienser utan att det påverkar resten av appen. Statistiken är avsedd att inte kunna kopplas till dig som person, men om du vill
             veta mer, få tillgång till, rätta eller radera uppgifter, invända mot en behandling
             eller har frågor om integritet, hör av dig till{' '}
             <a

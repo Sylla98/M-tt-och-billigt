@@ -7,6 +7,59 @@ import RecipeDetailModal from './RecipeDetailModal'
 import { rebuildPlanData, getBaseRecipeId, buildSwapOccurrenceSpecs, calculateSwapCostDelta, findPlanRecipe } from '@/utils/selectRecipes'
 import { trackEvent } from '@/utils/analytics'
 import { FEEDBACK_FORM_URL, FEEDBACK_FORM_NOTE } from '@/utils/feedbackLink'
+import { parseExclusions, hasExclusions, assessRecipe, exclusionLabels, referenceLabel, planReferenceNotes } from '@/utils/exclusions'
+
+// Ruta överst i en plan med uteslutningar. Planen beskrivs bara som anpassad när varje rätt har kontrollerats
+// mot uteslutningarna med det underlag som gäller nu (även en sparad plan kontrolleras när den visas).
+function ExclusionNotice({ state, labels, failingTitles, onRemove }) {
+  if (state === 'removed') {
+    return (
+      <div role="status" className="rounded-xl bg-surface border border-line px-4 py-3.5 mb-4">
+        <p className="text-sm text-ink leading-relaxed">
+          Uteslutningarna är borttagna från planen och ditt samtycke är återkallat. Planen är inte längre anpassad,
+          och Byt rätt följer inte uteslutningarna.
+        </p>
+      </div>
+    )
+  }
+  if (state === 'unreadable') {
+    return (
+      <div role="status" className="rounded-xl bg-surface border border-danger/40 px-4 py-3.5 mb-4">
+        <p className="text-sm font-semibold text-danger">Planen kan inte kontrolleras mot dina uteslutningar</p>
+        <p className="text-sm text-ink-light mt-1 leading-relaxed">
+          Uteslutningarna i den sparade planen känns inte igen av den här versionen av appen. Skapa en ny plan.
+        </p>
+        <button type="button" onClick={onRemove} className="mt-2 text-sm text-ink underline underline-offset-4 min-h-[44px]">
+          Ta bort uteslutningarna (återkalla samtycket)
+        </button>
+      </div>
+    )
+  }
+  const failing = state === 'failing'
+  return (
+    <div role="status" className={`rounded-xl bg-surface border px-4 py-3.5 mb-4 ${failing ? 'border-danger/40' : 'border-line'}`}>
+      <p className={`text-sm font-semibold ${failing ? 'text-danger' : 'text-ink'}`}>
+        {failing ? 'Alla rätter uppfyller inte dina uteslutningar' : 'Anpassad efter dina uteslutningar'}
+      </p>
+      <p className="text-sm text-ink-light mt-0.5">Utesluter: {labels.join(', ')}</p>
+      {failing && (
+        <p className="text-sm text-ink mt-2 leading-relaxed">
+          Med det underlag som gäller nu uppfyller {failingTitles.length === 1 ? 'den här rätten' : 'de här rätterna'} inte
+          uteslutningarna: {failingTitles.join(', ')}. Byt ut {failingTitles.length === 1 ? 'den' : 'dem'} med Byt rätt.
+          Planen är inte anpassad förrän alla rätter uppfyller uteslutningarna.
+        </p>
+      )}
+      <p className="text-meta text-ink-light mt-2 leading-relaxed">
+        Recepten väljs bara när vi har uppgifter om alla ingrediensers innehåll. Där en produkt anges i receptet eller
+        inköpslistan gäller bedömningen bara den produkten. Spårmärkning (”kan innehålla spår av”) är inte
+        kontrollerad. Vi kan inte garantera att maten är fri från allergener. Läs alltid förpackningen.
+      </p>
+      <button type="button" onClick={onRemove} className="mt-1 text-sm text-ink underline underline-offset-4 min-h-[44px]">
+        Ta bort uteslutningarna (återkalla samtycket)
+      </button>
+    </div>
+  )
+}
 
 // Samma brytpunkt som receptgridens 2-kolumnsläge (`lg:grid-cols-2` nedan)
 // – "desktop" i det här sammanhanget betyder specifikt "griden visar två
@@ -37,7 +90,24 @@ export default function ResultView({ data, onReset, onUpdateResult, restoredAt =
     foodTypes = [],
     pantry = '',
     pantryItemsUsed = [],
+    exclusions: rawExclusions = null,
   } = data
+
+  // ── Uteslutningar ──────────────────────────────────────────────────────────
+  // Finns bara i planer som skapats med "Uteslut ingredienser" (med samtycke). Kontrolleras varje gång
+  // planen visas, så att en sparad plan aldrig beskrivs som anpassad utan kontroll mot nuvarande underlag.
+  const [exclusionsRemoved, setExclusionsRemoved] = useState(false)
+  const parsedExclusions = rawExclusions != null ? parseExclusions(rawExclusions) : null
+  const exclusionsUnreadable = Boolean(parsedExclusions && !parsedExclusions.ok)
+  const exclusions = parsedExclusions?.ok && hasExclusions(parsedExclusions.value) ? parsedExclusions.value : null
+  const exclusionInfoFor = (recipeId) => {
+    if (!exclusions) return null
+    const assessment = assessRecipe(findPlanRecipe(recipeId), exclusions)
+    return {
+      ok: assessment.ok,
+      references: Object.fromEntries(assessment.referenceIngredients.map((r) => [r.ingredientId, referenceLabel(r.reference)])),
+    }
+  }
 
   // Ett recept kan förekomma flera gånger som separata tillagningstillfällen
   // (se route.js batchlogik) – då får senare tillfällen ett id på formen
@@ -63,6 +133,23 @@ export default function ResultView({ data, onReset, onUpdateResult, restoredAt =
       return { ...entry, occurrenceCount: entry.servingsList.length }
     })
   })()
+
+  const exclusionInfoById = new Map(uniqueRecipes.map((r) => [r.id, exclusionInfoFor(r.id)]))
+  const failingTitles = exclusions ? uniqueRecipes.filter((r) => !exclusionInfoById.get(r.id).ok).map((r) => r.title) : []
+  const exclusionState = exclusionsRemoved
+    ? 'removed'
+    : exclusionsUnreadable
+    ? 'unreadable'
+    : exclusions
+    ? (failingTitles.length > 0 ? 'failing' : 'ok')
+    : null
+  const productNotes = exclusions ? planReferenceNotes(uniqueRecipes.map((r) => findPlanRecipe(r.id)).filter(Boolean), exclusions) : null
+
+  // Tar bort uteslutningarna ur planen (och den sparade planen i webbläsaren) och återkallar därmed samtycket.
+  const handleRemoveExclusions = () => {
+    onUpdateResult({ exclusions: null })
+    setExclusionsRemoved(true)
+  }
 
   const cost = pricing ? Math.round(pricing.estimatedTotalCost) : null
   const diff = pricing ? Math.round(Math.abs(pricing.budgetDifference)) : null
@@ -194,6 +281,15 @@ export default function ResultView({ data, onReset, onUpdateResult, restoredAt =
           )}
         </header>
 
+        {exclusionState && (
+          <ExclusionNotice
+            state={exclusionState}
+            labels={exclusions ? exclusionLabels(exclusions) : []}
+            failingTitles={failingTitles}
+            onRemove={handleRemoveExclusions}
+          />
+        )}
+
         {/* Budget – produktens kärnlöfte och sidans tydliga tyngdpunkt.
             Ljus, NEUTRAL yta (samma card/off-white-token som övriga rena
             komponentytor) – tidigare smörgul bakgrund kändes för mycket som
@@ -260,7 +356,8 @@ export default function ResultView({ data, onReset, onUpdateResult, restoredAt =
                     showFamilyFriendlyBadge={childFriendly}
                     open={isDesktop ? false : openRecipeIds.has(recipe.id)}
                     onToggle={() => (isDesktop ? openDesktopModal(recipe) : toggleRecipe(recipe.id))}
-                    onSwapRequest={() => setSwapTarget(recipe)}
+                    onSwapRequest={exclusionsUnreadable ? undefined : () => setSwapTarget(recipe)}
+                    exclusionInfo={exclusionInfoById.get(recipe.id)}
                   />
                 ))}
               </div>
@@ -275,6 +372,7 @@ export default function ResultView({ data, onReset, onUpdateResult, restoredAt =
           shoppingList={shoppingList}
           freshItemsTips={freshItemsTips}
           totalCost={pricing?.estimatedTotalCost ?? null}
+          productNotes={productNotes}
         />
       </section>
 
@@ -320,6 +418,7 @@ export default function ResultView({ data, onReset, onUpdateResult, restoredAt =
         referenceRecipe={swapReferenceRecipe}
         getCostDelta={getSwapCostDelta}
         onSelect={handleSwapSelect}
+        exclusions={exclusions}
       />
 
       {/* Villkorad montering är avgörande: modalens useEffects (bl.a. den
@@ -334,6 +433,7 @@ export default function ResultView({ data, onReset, onUpdateResult, restoredAt =
           recipe={desktopModalRecipe}
           onClose={() => setDesktopModalRecipe(null)}
           returnFocusRef={lastTriggerRef}
+          exclusionInfo={exclusionInfoById.get(desktopModalRecipe.id) || null}
         />
       )}
     </div>

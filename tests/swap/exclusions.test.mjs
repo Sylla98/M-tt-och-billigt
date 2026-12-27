@@ -6,6 +6,9 @@
 
 import { test, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const { POST: planPost } = await import('../../src/app/api/meal-plan/route.js')
 const sel = await import('../../src/utils/selectRecipes.js')
@@ -15,6 +18,8 @@ const { RECIPES } = await import('../../src/data/recipes.js')
 const { HISTORICAL_RECIPES } = await import('../../src/data/historicalRecipes.js')
 const { RECIPE_VARIANTS } = await import('../../src/data/recipeVariants.js')
 const { INGREDIENTS, OFFERED_GROUP_IDS, FOOD_IDS, getIngredientEntry } = await import('../../src/data/ingredients.js')
+const { shoppingListText } = await import('../../src/utils/shoppingDisplay.js')
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 let ipCounter = 0
 async function post(body) {
@@ -75,6 +80,12 @@ describe('ingrediensregistret och de uttryckliga kopplingarna', () => {
     assert.equal(getIngredientEntry('curry').reference.gtin, '07311311016080')
     assert.equal(getIngredientEntry('salt').traces.status, 'ej-kontrollerad')
     assert.equal(getIngredientEntry('vinager').allergens.gluten, 'okant', 'vinäger utan angivelse kan vara maltvinäger')
+  })
+
+  test('en referensprodukt med spårmärkning måste ange grupper, annars stoppar valideringen', async () => {
+    const { execFileSync } = await import('node:child_process')
+    assert.doesNotThrow(() => execFileSync('node', ['scripts/validate-recipes.mjs'], { cwd: root, stdio: 'pipe' }))
+    for (const e of INGREDIENTS) if (e.traces.status === 'markt') assert.ok(e.traces.groups.length > 0, e.id)
   })
 
   test('laktos erbjuds inte än, mjölkprotein gör det', () => {
@@ -361,6 +372,33 @@ describe('sparad plan', () => {
     assert.equal(saved.loadSavedPlan(3).plan.exclusions, null)
   })
 
+  test('en sparad plan som inte kan visas behåller inte uteslutningarna i webbläsaren', async () => {
+    const plan = await (await post({ ...BASE, exclusions: E(['agg']), exclusionConsent: true })).json()
+    plan.recipes[0] = { ...plan.recipes[0], id: 'recept-som-inte-finns' }
+    saved.savePlan(plan, 1)
+    assert.equal(saved.loadSavedPlan(2).unavailable, true)
+    const stored = JSON.parse(globalThis.window.localStorage.getItem(saved.STORAGE_KEY))
+    assert.equal(stored.plan.exclusions, null)
+    assert.equal(stored.plan.recipes[0].id, 'recept-som-inte-finns', 'planen i övrigt lämnas orörd')
+  })
+
+  test('kopierad inköpslista: med uteslutningar anges referensprodukten, utan är texten exakt som tidigare', async () => {
+    const plan = await (await post({ ...BASE, numberOfDishes: 7 })).json()
+    const categories = Object.values(plan.shoppingList)
+    assert.equal(shoppingListText(categories, [], 100, null), shoppingListText(categories, [], 100))
+    const withCurry = await (async () => {
+      for (let n = 0; n < 60; n++) {
+        const p = await (await post({ ...BASE, exclusions: E(['mjolkprotein']), exclusionConsent: true })).json()
+        if (baseIds(p).includes('kikartscurry')) return p
+      }
+      return null
+    })()
+    assert.ok(withCurry)
+    const notes = ex.planReferenceNotes(baseIds(withCurry).map((id) => sel.findPlanRecipe(id)), withCurry.exclusions)
+    const text = shoppingListText(Object.values(withCurry.shoppingList), [], 100, notes)
+    assert.match(text, /Curry.*\(bedömd utifrån Santa Maria Curry, 34 g\)/)
+  })
+
   test('en sparad plan kontrolleras mot nuvarande underlag: ett recept som inte klarar uteslutningarna upptäcks', () => {
     assert.equal(ex.assessRecipe(sel.findPlanRecipe('kramig-tomatpasta'), E(['gluten'])).ok, false)
     assert.equal(ex.parseExclusions({ groups: ['tidigare-grupp'], foods: [] }).ok, false)
@@ -371,5 +409,33 @@ describe('sparad plan', () => {
     assert.deepEqual(Object.keys(notes).sort(), ['curry', 'kokosmjolk'])
     assert.match(notes.curry, /Santa Maria Curry, 34 g/)
     assert.deepEqual(ex.planReferenceNotes([sel.findPlanRecipe('kikartscurry')], null), {})
+  })
+})
+
+describe('valen lämnar aldrig appen via statistik eller URL', () => {
+  const srcFiles = (dir) => readdirSync(dir).flatMap((f) => {
+    const p = path.join(dir, f)
+    return statSync(p).isDirectory() ? srcFiles(p) : p.endsWith('.js') ? [p] : []
+  })
+  const files = srcFiles(path.join(root, 'src'))
+
+  test('ingen trackEvent-händelse skickar egenskaper, utom den sanerade sidvisningen', () => {
+    for (const f of files) {
+      if (f.endsWith(path.join('utils', 'analytics.js'))) continue
+      const code = readFileSync(f, 'utf8')
+      for (const m of code.matchAll(/trackEvent\(([^)]*)\)/g)) {
+        if (f.endsWith('providers.js') && m[1].startsWith("'$pageview'")) continue
+        assert.ok(!m[1].includes(','), `${path.relative(root, f)}: trackEvent(${m[1]}) skickar egenskaper`)
+      }
+    }
+  })
+
+  test('filer som hanterar uteslutningar bygger inga URL:er, och bara ResultView använder statistik (utan egenskaper)', () => {
+    for (const f of files) {
+      const code = readFileSync(f, 'utf8')
+      if (!/exclusion/i.test(code)) continue
+      assert.ok(!/URLSearchParams|router\.push|searchParams|location\.(href|search)\s*=/.test(code), path.relative(root, f))
+      if (!f.endsWith('ResultView.js')) assert.ok(!/trackEvent|posthog/i.test(code), path.relative(root, f))
+    }
   })
 })

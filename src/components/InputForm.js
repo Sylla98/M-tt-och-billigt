@@ -1,5 +1,9 @@
 'use client'
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
+import Link from 'next/link'
+import { ALLERGEN_GROUPS, FOODS, INGREDIENTS } from '@/data/ingredients'
+import { hasExclusions, exclusionLabels, MAX_EXCLUDED_FOODS } from '@/utils/exclusions'
+import { eligibleRecipes, tooFewWithExclusionsMessage } from '@/utils/selectRecipes'
 
 // Samma id:n och samma values som tidigare – endast presentationen är ny.
 // Backend, payload och urvalslogik är oförändrade.
@@ -140,6 +144,182 @@ function BackButton({ onClick }) {
   )
 }
 
+// ── Uteslut ingredienser ─────────────────────────────────────────────────────
+// Frivillig funktion med eget samtycke (inte statistiksamtycket). Inget går att välja förrän rutan är
+// ikryssad, och avmarkeras den tas alla val bort. Söktexten stannar i komponenten och skickas aldrig.
+const OFFERED_GROUPS = ALLERGEN_GROUPS.filter((g) => g.offered !== false)
+const LACTOSE = ALLERGEN_GROUPS.find((g) => g.id === 'laktos')
+const SEARCH_LIMIT = 6
+
+const searchText = (s) => (s || '').toLocaleLowerCase('sv-SE').trim()
+function matchesQuery(item, q) {
+  return [item.label, ...(item.synonyms || [])].some((t) => searchText(t).includes(q))
+}
+
+function ExclusionPicker({ open, onOpenChange, consent, onConsentChange, groups, foods, onToggleGroup, onToggleFood, availableCount, inputClass }) {
+  const [query, setQuery] = useState('')
+  const q = searchText(query)
+  const foodsFull = foods.length >= MAX_EXCLUDED_FOODS
+  // Söker även på receptens ingrediensnamn: "fetaost" föreslår Mjölkprotein och "vetemjöl" Gluten (de grupper
+  // ingrediensen innehåller enligt registret). Livsmedel föreslås bara för enkla varor, inte för en sammansatt
+  // varas beståndsdelar.
+  const entryHits = q.length >= 2 ? INGREDIENTS.filter((e) => searchText(e.name).includes(q)) : []
+  const groupsFromEntries = new Set(entryHits.flatMap((e) => OFFERED_GROUPS.filter((g) => e.allergens[g.id] === 'innehaller').map((g) => g.id)))
+  const foodsFromEntries = new Set(entryHits.filter((e) => e.basis === 'identitet').flatMap((e) => e.foods))
+  const groupHits = q.length >= 2 ? OFFERED_GROUPS.filter((g) => !groups.includes(g.id) && (matchesQuery(g, q) || groupsFromEntries.has(g.id))) : []
+  const foodHits = q.length >= 2 && !foodsFull ? FOODS.filter((f) => !foods.includes(f.id) && (matchesQuery(f, q) || foodsFromEntries.has(f.id))) : []
+  const lactoseHit = q.length >= 2 && LACTOSE && matchesQuery(LACTOSE, q)
+  const hits = [
+    ...groupHits.map((g) => ({ kind: 'group', id: g.id, label: g.label, detail: 'allergengrupp' })),
+    ...foodHits.map((f) => ({ kind: 'food', id: f.id, label: f.label, detail: f.detail })),
+  ].slice(0, SEARCH_LIMIT)
+  const selectedFoods = FOODS.filter((f) => foods.includes(f.id))
+  const active = consent && (groups.length > 0 || foods.length > 0)
+
+  return (
+    <div className="mt-6 pt-5 border-t border-line">
+      <button
+        type="button"
+        onClick={() => onOpenChange(!open)}
+        aria-expanded={open}
+        aria-controls="exclusion-panel"
+        className="w-full flex items-center justify-between gap-3 min-h-[44px] text-left"
+      >
+        <span>
+          <span className="text-label font-semibold text-ink">Uteslut ingredienser</span>
+          <span className="text-xs text-ink-light ml-2">frivilligt</span>
+        </span>
+        <span aria-hidden="true" className={`text-ink-light transition-transform duration-200 ${open ? 'rotate-180' : ''}`}>↓</span>
+      </button>
+      {!open && active && (
+        <p className="text-meta text-ink-light mt-1">Utesluter: {exclusionLabels({ groups, foods }).join(', ')}</p>
+      )}
+
+      {open && (
+        <div id="exclusion-panel" className="mt-2 space-y-4">
+          <p className="text-sm text-ink-light leading-relaxed">
+            Välj bort allergener eller enskilda ingredienser. Vi tar bara med recept där vi har uppgifter om alla
+            ingrediensers innehåll, och saknas uppgifter väljs receptet bort. Vi kan inte garantera att maten är fri
+            från allergener: spårmärkning (”kan innehålla spår av”) är inte kontrollerad, och du behöver alltid läsa
+            förpackningen.
+          </p>
+
+          <div className="rounded-lg border border-line bg-page/60 p-3">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={consent}
+                onChange={(e) => onConsentChange(e.target.checked)}
+                aria-describedby="exclusion-consent-info"
+                className="mt-0.5 w-5 h-5 flex-shrink-0 accent-primary"
+              />
+              <span className="text-sm text-ink leading-snug">
+                Jag samtycker till att mina val om uteslutna ingredienser används för att skapa och spara min plan.
+              </span>
+            </label>
+            <p id="exclusion-consent-info" className="text-meta text-ink-light mt-2 leading-relaxed">
+              Valen kan visa att någon i hushållet har en allergi eller annan överkänslighet, alltså uppgifter om
+              hälsa. De skickas till appens server när planen skapas, används bara för att välja recept och sparas
+              inte där. I den här webbläsaren sparas de med planen, så att Byt rätt följer dem. De skickas aldrig till
+              statistiken. Du kan återkalla samtycket när som helst: avmarkera rutan, eller välj ”Ta bort
+              uteslutningarna” i planen.{' '}
+              <Link href="/integritet#uteslut-ingredienser" className="underline underline-offset-2 hover:text-primary">
+                Läs mer
+              </Link>
+            </p>
+          </div>
+
+          {consent && (
+            <>
+              <fieldset>
+                <legend className="text-label font-semibold text-ink mb-2.5">Allergener</legend>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {OFFERED_GROUPS.map((g) => (
+                    <ChoiceButton key={g.id} selected={groups.includes(g.id)} onClick={() => onToggleGroup(g.id)}>
+                      {g.label}
+                    </ChoiceButton>
+                  ))}
+                </div>
+                {LACTOSE && <p className="text-meta text-ink-light mt-2.5 leading-relaxed">{LACTOSE.notOfferedReason}</p>}
+              </fieldset>
+
+              <div>
+                <label htmlFor="exclusion-search" className="block text-label font-semibold text-ink mb-2.5">
+                  Sök ingrediens
+                </label>
+                <input
+                  id="exclusion-search"
+                  type="search"
+                  autoComplete="off"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value.slice(0, 40))}
+                  onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}
+                  placeholder="T.ex. äpple, tomat eller koriander"
+                  className={inputClass}
+                />
+                {foodsFull && (
+                  <p className="text-meta text-ink-light mt-2">
+                    Du har valt {MAX_EXCLUDED_FOODS} ingredienser, vilket är det högsta antalet. Ta bort någon för att välja en annan.
+                  </p>
+                )}
+                {q.length >= 2 && (
+                  <ul className="mt-2 space-y-1.5" aria-label="Sökträffar">
+                    {hits.map((h) => (
+                      <li key={`${h.kind}-${h.id}`}>
+                        <button
+                          type="button"
+                          onClick={() => { (h.kind === 'group' ? onToggleGroup : onToggleFood)(h.id); setQuery('') }}
+                          className="w-full flex items-baseline justify-between gap-3 text-left rounded-lg border border-line bg-surface
+                                     px-3 py-2 min-h-[44px] hover:border-ink-light/40 transition-colors"
+                        >
+                          <span className="text-sm text-ink">
+                            <span aria-hidden="true" className="mr-1.5">+</span>{h.label}
+                            {h.detail && <span className="text-meta text-ink-light ml-1.5">({h.detail})</span>}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                    {lactoseHit && (
+                      <li className="text-meta text-ink-light px-1">{LACTOSE.notOfferedReason}</li>
+                    )}
+                    {hits.length === 0 && !lactoseHit && !foodsFull && (
+                      <li className="text-meta text-ink-light px-1">
+                        Inget att välja för den sökningen. Välj en allergengrupp ovan, eller sök på en enskild råvara som äpple eller tomat.
+                      </li>
+                    )}
+                  </ul>
+                )}
+                {selectedFoods.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {selectedFoods.map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => onToggleFood(f.id)}
+                        aria-label={`Ta bort ${f.label} från uteslutningarna`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-primary bg-primary text-on-primary
+                                   text-sm font-medium px-3 min-h-[44px]"
+                      >
+                        {f.label}<span aria-hidden="true">×</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <p className="text-sm text-ink" aria-live="polite">
+                {active
+                  ? `${availableCount} ${availableCount === 1 ? 'rätt passar' : 'rätter passar'} dina val just nu.`
+                  : 'Inga uteslutningar valda.'}
+              </p>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** En rad i sammanfattningen på steg 5 */
 function SummaryRow({ label, value, onEdit }) {
   return (
@@ -178,6 +358,31 @@ export default function InputForm({ onSubmit, loading, onInteraction }) {
   const [foodTypes, setFoodTypes] = useState([])
   const [pantry, setPantry] = useState('')
   const [numberOfDishes, setNumberOfDishes] = useState(5)
+  const [exclusionsOpen, setExclusionsOpen] = useState(false)
+  const [exclusionConsent, setExclusionConsent] = useState(false)
+  const [excludedGroups, setExcludedGroups] = useState([])
+  const [excludedFoods, setExcludedFoods] = useState([])
+
+  // Uteslutningarna gäller bara med samtycke. Utan val är payloaden och planeringen exakt som tidigare.
+  const exclusions = { groups: excludedGroups, foods: excludedFoods }
+  const exclusionsActive = exclusionConsent && hasExclusions(exclusions)
+  // Hur många rätter som passar kostvalet och uteslutningarna (räknas i webbläsaren, samma regel som servern).
+  const availableCount = useMemo(
+    () => (exclusionsActive ? eligibleRecipes({ foodTypes, exclusions }).length : null),
+    [exclusionsActive, foodTypes, excludedGroups, excludedFoods] // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  const handleConsentChange = (checked) => {
+    setExclusionConsent(checked)
+    if (!checked) {
+      setExcludedGroups([])
+      setExcludedFoods([])
+    }
+    if (error) setError('')
+  }
+  const toggleIn = (setter, max = Infinity) => (id) => {
+    setter((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : prev.length >= max ? prev : [...prev, id]))
+    if (error) setError('')
+  }
 
   // planning_started ska registreras vid den FÖRSTA faktiska interaktionen
   // med formuläret – inte bara för att /planera laddas. Själva "bara en
@@ -235,6 +440,18 @@ export default function InputForm({ onSubmit, loading, onInteraction }) {
     if (s === 4) {
       if (!availableDishes.includes(numberOfDishes)) return 'Välj hur många rätter du vill ha.'
     }
+    // Uteslutningarna lättas aldrig: räcker utbudet inte går det inte att gå vidare.
+    if (exclusionsActive) {
+      const minDishes = Math.min(...availableDishes)
+      if (s === 3 && availableCount < minDishes) {
+        if (availableCount === 0) return tooFewWithExclusionsMessage(0, minDishes)
+        return `Med dina uteslutningar och kostval finns just nu ${availableCount} ${availableCount === 1 ? 'rätt' : 'rätter'} där vi har ` +
+          `uppgifter om alla ingredienser. För vald period behövs minst ${minDishes} rätter. Ta bort någon uteslutning eller ändra kostvalet.`
+      }
+      if ((s === 4 || s === 5) && availableCount < numberOfDishes) {
+        return tooFewWithExclusionsMessage(availableCount, numberOfDishes)
+      }
+    }
     // Steg 3 har inget obligatoriskt val – samma regler som tidigare.
     return null
   }
@@ -282,7 +499,13 @@ export default function InputForm({ onSubmit, loading, onInteraction }) {
   }
 
   const handleSubmit = () => {
-    // Payloaden är exakt densamma som i det tidigare formuläret.
+    const validationError = validateStep(5)
+    if (validationError) {
+      setError(validationError)
+      return
+    }
+    // Utan uteslutningar är payloaden exakt densamma som tidigare. Med uteslutningar skickas de som fasta
+    // id:n tillsammans med samtycket till just den funktionen.
     onSubmit({
       adults,
       children,
@@ -291,6 +514,7 @@ export default function InputForm({ onSubmit, loading, onInteraction }) {
       foodTypes,
       pantry,
       numberOfDishes,
+      ...(exclusionsActive ? { exclusions: { groups: excludedGroups, foods: excludedFoods }, exclusionConsent: true } : {}),
     })
   }
 
@@ -433,6 +657,19 @@ export default function InputForm({ onSubmit, loading, onInteraction }) {
                   </ChoiceButton>
                 ))}
               </div>
+
+              <ExclusionPicker
+                open={exclusionsOpen}
+                onOpenChange={setExclusionsOpen}
+                consent={exclusionConsent}
+                onConsentChange={handleConsentChange}
+                groups={excludedGroups}
+                foods={excludedFoods}
+                onToggleGroup={toggleIn(setExcludedGroups)}
+                onToggleFood={toggleIn(setExcludedFoods, MAX_EXCLUDED_FOODS)}
+                availableCount={availableCount}
+                inputClass={inputClass}
+              />
             </div>
           )}
 
@@ -444,11 +681,16 @@ export default function InputForm({ onSubmit, loading, onInteraction }) {
                 style={{ gridTemplateColumns: `repeat(${availableDishes.length}, 1fr)` }}
               >
                 {availableDishes.map((n) => (
-                  <ChoiceButton key={n} selected={numberOfDishes === n} onClick={() => setNumberOfDishes(n)}>
+                  <ChoiceButton key={n} selected={numberOfDishes === n} onClick={() => { setNumberOfDishes(n); if (error) setError('') }}>
                     {n} rätter
                   </ChoiceButton>
                 ))}
               </div>
+              {exclusionsActive && (
+                <p className="text-meta text-ink-light -mt-2" aria-live="polite">
+                  Med dina uteslutningar passar {availableCount} {availableCount === 1 ? 'rätt' : 'rätter'}.
+                </p>
+              )}
 
               <div>
                 <FieldLabel hint="frivilligt">Har ni något hemma?</FieldLabel>
@@ -489,6 +731,9 @@ export default function InputForm({ onSubmit, loading, onInteraction }) {
                 value={selectedFoodLabels.length > 0 ? selectedFoodLabels.join(' · ') : 'Inget särskilt valt'}
                 onEdit={() => goToStep(3)}
               />
+              {exclusionsActive && (
+                <SummaryRow label="Uteslut" value={exclusionLabels(exclusions).join(' · ')} onEdit={() => goToStep(3)} />
+              )}
               <SummaryRow label="Rätter" value={`${numberOfDishes} rätter`} onEdit={() => goToStep(4)} />
               {pantry.trim() && (
                 <SummaryRow label="Har hemma" value={pantry.trim()} onEdit={() => goToStep(4)} />

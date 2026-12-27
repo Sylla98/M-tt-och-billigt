@@ -46,6 +46,8 @@ För en kostnadsfri, anonym webbtjänst utan konto är det osäkert om och när 
 - **Nödvändighet:** utan uppgifterna går planen inte att räkna ut.
 
 ### Kan behandlingen omfatta känsliga personuppgifter?
+> **Ändrat:** den frivilliga funktionen "Uteslut ingredienser" tar emot val om allergener och ingredienser. Bedömningen nedan gäller fortfarande kostvalen och skafferifältet; funktionen har en egen bedömning i avsnitt 6.
+
 Kontrollerat i koden (`src/components/InputForm.js`, `src/app/api/meal-plan/route.js`):
 - **Kostval:** appen har bara de fasta valen *Blandkost, Kött & grönt, Vegetariskt* och *Familjevänligt, Proteinrikt, Somrigt & fräscht*. Det finns inga val för allergier, intoleranser, specialkost av medicinska skäl eller religiösa kostregler, och appen frågar inte varför någon väljer något.
   - Det här är vanliga matpreferenser, inte uppgifter om hälsa.
@@ -127,6 +129,35 @@ GDPR gäller parallellt. Uppgifterna lämnar aldrig besökarens enhet och behand
 - **Googles egen behandling:** Google behandlar IP-adress, webbläsare och enhet enligt sin integritetspolicy. Enligt Google sker behandlingen på servrar i hela världen, med EU–US Data Privacy Framework och standardavtalsklausuler (policies.google.com/privacy/frameworks). Den styrs inte av appen och ingår inte i den här avvägningen.
 - **Förslag:** intresseavvägning.
 
+## 6. Uteslut ingredienser (förslag, ej publicerat)
+**Behandling:** besökaren väljer allergengrupper och ingredienser att utesluta. Valen skickas som fasta id:n (ingen fritext) i POST-kroppen till `/api/meal-plan`, tillsammans med IP-adressen i samma anrop. Servern använder dem bara för att välja recept i anropet, sparar dem inte och loggar dem inte (`route.js`; testat i `tests/swap/exclusions.test.mjs`). De skickas tillbaka i svaret och sparas med planen i `localStorage` (`mb_saved_plan_v1`, högst 30 dagar) så att Byt rätt och kontrollen av en sparad plan följer dem. Kan en sparad plan inte visas rensas valen ur den. Söktexten stannar i webbläsaren. Inget går till PostHog och inget läggs i URL:er.
+
+**Känsliga uppgifter:** valen bör behandlas som uppgifter om hälsa.
+- IMY (https://www.imy.se/verksamhet/dataskydd/det-har-galler-enligt-gdpr/introduktion-till-gdpr/personuppgifter/kansliga-personuppgifter/, läst 2026-11-20): "Hälsouppgifter omfattar alla aspekter av en persons hälsa, till exempel uppgifter som kommer från tester eller undersökningar uppgifter som sjukdom, sjukdomsrisk, sjukdomshistoria eller funktionshinder oavsett vilken källa uppgifterna kommer ifrån."
+- Livsmedelsverket (https://www.livsmedelsverket.se/foretagande-regler-kontroll/regler-for-livsmedelsforetag/allergener/, läst 2026-11-20) beskriver matallergi, celiaki och laktosintolerans som allergi respektive andra överkänslighetsreaktioner.
+- Att välja bort till exempel mjölkprotein eller gluten kan alltså visa att besökaren eller någon i hushållet har en allergi eller sjukdom, även om valet ibland bara är en preferens.
+
+**Föreslagen rättslig grund:** uttryckligt samtycke, artikel 9.2 a (och 6.1 a).
+- IMY, när känsliga personuppgifter får behandlas (…/kansliga-personuppgifter/nar-far-ni-behandla-kansliga-personuppgifter/, läst 2026-11-20): "Om de registrerade uttryckligen har samtyckt till det får ni behandla känsliga personuppgifter, men bara för det ändamål som de registrerade har godkänt."
+- IMY, samtycke (…/rattslig-grund/samtycke/, läst 2026-11-20): samtycket ska vara frivilligt, den registrerade får inte drabbas av negativa konsekvenser av ett nej, "Det ska vara lika lätt att återkalla ett samtycke som att lämna det", och samtycket får inte paketeras med andra villkor.
+- Intresseavvägning är inte en grund för känsliga uppgifter, och statistiksamtycket återanvänds inte.
+
+**Så är det byggt (kod och tester visar, inte juridiskt prövat):**
+- Ett eget samtycke i formuläret: en ruta som är avmarkerad från början, med en mening om vad valen används till, att de skickas till servern men inte sparas där, att de sparas i webbläsaren med planen, att de aldrig går till statistiken och hur samtycket återkallas, samt länk till integritetssidan.
+- Inget går att välja förrän rutan är ikryssad. Avmarkeras den tas alla val bort.
+- Servern avvisar uteslutningar utan `exclusionConsent: true` (status 400). Utan val är anropet exakt som tidigare.
+- Funktionen är frivillig: resten av appen fungerar likadant utan den.
+- Återkallelse: avmarkera rutan, eller "Ta bort uteslutningarna (återkalla samtycket)" i planen, som tar bort valen ur den sparade planen. "Ny plan" tar bort hela planen. Servern har inget sparat.
+- Lagringen i webbläsaren är en del av den sparade planen som besökaren har bett om (samma undantag i LEK 9 kap. 28 § som 3b), och omfattas av samtycket.
+
+**Kvarvarande juridiska frågor före publicering (Elis bedömer):**
+1. Räcker formuleringen och kryssrutan som *uttryckligt*, informerat och specifikt samtycke? Appen sparar inget bevis om samtycket på servern (artikel 7.1); samtycket framgår bara av att anropet innehöll `exclusionConsent: true`.
+2. Valen gäller ofta någon annan i hushållet, till exempel ett barn. Kan besökaren samtycka för den personen, och behöver texten säga något om det?
+3. Vercel tar emot anropet med valen (i transit, inga loggar). Räcker den tidigare bedömningen av Vercel (DPA, överföring till USA, DPF) för känsliga uppgifter? I vilken region kör serverfunktionen? Det är inte fastställt.
+4. Behövs en konsekvensbedömning (artikel 35) och en registerförteckning (artikel 30; undantaget för små verksamheter gäller inte vid känsliga uppgifter)? Bedömningen bör dokumenteras.
+5. Alternativet att räkna planen helt i webbläsaren, så att valen aldrig når servern, ingår inte i det här uppdraget men skulle minska behandlingen.
+6. Ansvarsbegränsningen: texterna lovar inte allergisäker mat och hänvisar till förpackningen. Livsmedelsverket: märkningen "kan innehålla spår av" är frivillig och saknar gränsvärden. Bör texten granskas juridiskt?
+
 ## Rätt att invända
 Vid intresseavvägning har den registrerade rätt att invända mot behandlingen av sina uppgifter. Detta enligt IMY, de registrerades rättigheter.
 - **Kontaktväg:** e-post till kontakt.mattochbilligt@gmail.com, som integritetssidan anger.
@@ -162,7 +193,7 @@ PTS vägledning gäller kakor enligt LEK 9 kap. 28 §. PostHog körs utan cookie
   - efter nej skickas inga nya händelser, valet består efter omladdning, och den sparade planen och avbockningarna påverkas inte.
 
 ## Verkliga hinder och dokumentationsrättningar
-**Verkliga hinder före lansering:** inga kvar i det här underlaget.
+**Verkliga hinder före lansering:** inga kvar i det här underlaget för den publicerade appen. Före publicering av "Uteslut ingredienser": frågorna i avsnitt 6.
 
 **Åtgärdat:**
 - Fontshare-hindret (avsnitt 4, alternativ b genomfört).

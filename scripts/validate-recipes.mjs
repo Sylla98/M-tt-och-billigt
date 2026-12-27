@@ -194,6 +194,8 @@ for (const [name, familyMap] of nameToUnits.entries()) {
     }
     if (e.basis === 'okant' && Object.values(e.allergens).includes('innehaller-inte')) errors.push(`Ingrediensregistret: "${e.id}" är okänd men anger "innehaller-inte"`)
     if (!['ej-kontrollerad', 'ingen-markning-i-kallan', 'markt'].includes(e.traces?.status)) errors.push(`Ingrediensregistret: "${e.id}" saknar spårmärkningsstatus`)
+    if (e.traces?.status === 'markt' && !(e.traces.groups?.length > 0)) errors.push(`Ingrediensregistret: "${e.id}" har spårmärkning men inga grupper (traceGroups)`)
+    for (const g of e.traces?.groups || []) if (!groupIds.includes(g)) errors.push(`Ingrediensregistret: "${e.id}" har okänd grupp "${g}" i spårmärkningen`)
   }
 }
 

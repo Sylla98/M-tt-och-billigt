@@ -9,7 +9,7 @@ function formatSEK(value) {
   return `ca ${Math.round(value).toLocaleString('sv-SE')} kr`
 }
 
-function ShoppingCategory({ category, checked, onToggle, lastItemRef }) {
+function ShoppingCategory({ category, checked, onToggle, lastItemRef, productNotes }) {
   return (
     <section className="break-inside-avoid mb-6">
       <h3 className="text-label font-semibold text-ink pb-2 mb-1 border-b border-line">
@@ -20,6 +20,8 @@ function ShoppingCategory({ category, checked, onToggle, lastItemRef }) {
           const key = `${category.label}::${item.displayName}`
           const done = checked.includes(key)
           const { name, amount } = buildDisplay(item)
+          // Planer med uteslutningar: varor vars bedömning bygger på en namngiven referensprodukt.
+          const productNote = productNotes && item.ingredientId ? productNotes[item.ingredientId] : null
           // lastItemRef sätts bara in av föräldern på den sista kategorin
           // som faktiskt har varor – och bara på DESS sista rad.
           const isLastRow = Boolean(lastItemRef) && index === category.items.length - 1
@@ -60,6 +62,11 @@ function ShoppingCategory({ category, checked, onToggle, lastItemRef }) {
                       {amount}
                     </span>
                   )}
+                  {productNote && (
+                    <span className="block text-meta text-ink-light">
+                      Bedömd utifrån {productNote}
+                    </span>
+                  )}
                 </span>
 
                 <span className={`text-sm tabular-nums flex-shrink-0 transition-colors
@@ -75,7 +82,8 @@ function ShoppingCategory({ category, checked, onToggle, lastItemRef }) {
   )
 }
 
-export default function ShoppingList({ shoppingList, freshItemsTips = [], totalCost = null }) {
+// `productNotes` (valfri): ingrediens-id → referensprodukt, bara när planen har uteslutningar.
+export default function ShoppingList({ shoppingList, freshItemsTips = [], totalCost = null, productNotes = null }) {
   const categories = Object.values(shoppingList || {})
   // Avbockningen delas mellan kategorierna så state inte nollställs när
   // layouten går från en till två kolumner.
@@ -94,7 +102,7 @@ export default function ShoppingList({ shoppingList, freshItemsTips = [], totalC
   // Kopierar de varor som inte är avbockade som vanlig text (för anteckningar eller meddelanden).
   const [copyState, setCopyState] = useState('idle') // idle | done | failed
   const copyList = async () => {
-    const text = shoppingListText(categories, checked, totalCost)
+    const text = shoppingListText(categories, checked, totalCost, productNotes)
     let ok = false
     try {
       await navigator.clipboard.writeText(text)
@@ -232,6 +240,7 @@ export default function ShoppingList({ shoppingList, freshItemsTips = [], totalC
             category={cat}
             checked={checked}
             onToggle={toggle}
+            productNotes={productNotes}
             lastItemRef={index === lastCategoryWithItemsIndex ? endRef : undefined}
           />
         ))}

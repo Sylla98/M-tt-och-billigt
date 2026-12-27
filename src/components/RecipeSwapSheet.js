@@ -3,11 +3,13 @@ import { useState, useEffect, useMemo } from 'react'
 import { selectSwapAlternatives } from '@/utils/selectRecipes'
 import { getRecipeImage, FALLBACK_IMAGE } from '@/utils/getRecipeImage'
 import { formatPlanCostDelta } from '@/utils/formatPlanCostDelta'
+import { hasExclusions } from '@/utils/exclusions'
 
 const PAGE_SIZE = 3
 
 function AlternativeThumb({ recipe }) {
-  const [imgState, setImgState] = useState('primary')
+  // En receptvariant har ingen bild (image: null): visa namnet direkt.
+  const [imgState, setImgState] = useState(recipe.image === null ? 'none' : 'primary')
   const primaryImage = recipe.image || getRecipeImage(recipe)
   const imageSrc = imgState === 'primary' ? primaryImage : FALLBACK_IMAGE
 
@@ -45,6 +47,7 @@ export default function RecipeSwapSheet({
   referenceRecipe, // fullständigt receptobjekt för currentRecipe, för pris-/tidnärhet
   getCostDelta,    // (newRecipeId) => kr-skillnad för HELA planen (negativt = billigare) | null
   onSelect,        // (newRecipeId) => void
+  exclusions = null, // planens uteslutningar (samma hårda regel som när planen skapades)
 }) {
   const [shownCount, setShownCount] = useState(PAGE_SIZE)
   const [entered, setEntered] = useState(false)
@@ -92,6 +95,7 @@ export default function RecipeSwapSheet({
       budgetPerServing,
       pantryTerms,
       referenceRecipe,
+      exclusions,
     })
   }, [open, currentRecipe?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -174,7 +178,9 @@ export default function RecipeSwapSheet({
 
           {visible.length === 0 ? (
             <p className="text-sm text-ink-light py-6 text-center">
-              Vi hittade inga andra recept som passar dina val just nu.
+              {hasExclusions(exclusions)
+                ? 'Vi hittade inga andra recept som uppfyller dina uteslutningar med det underlag vi har.'
+                : 'Vi hittade inga andra recept som passar dina val just nu.'}
             </p>
           ) : (
             <div className="space-y-2.5">
@@ -194,6 +200,9 @@ export default function RecipeSwapSheet({
                     <div className="text-sm font-semibold text-ink leading-snug">
                       {recipe.name}
                     </div>
+                    {recipe.variantLabel && (
+                      <div className="text-meta text-ink mt-0.5">Anpassad variant: {recipe.variantLabel}</div>
+                    )}
                     <div className="text-meta text-ink-light mt-0.5">
                       {recipe.totalTimeMinutes} min · ca {Math.round(costPerServing)} kr/portion
                     </div>

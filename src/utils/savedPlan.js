@@ -110,6 +110,9 @@ export function loadSavedPlan(now = Date.now()) {
     if (!Array.isArray(occurrences) || occurrences.length === 0) throw new Error('inga recept')
     if (occurrences.some((r) => !r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id)) throw new Error('trasigt tillfälle')
     if (occurrences.some((r) => !findPlanRecipe(getBaseRecipeId(r.id)))) {
+      // Planen kan inte visas, och därmed inte "Ta bort uteslutningarna". Uteslutningarna (frivilliga, med eget
+      // samtycke) ska inte ligga kvar i webbläsaren utan att besökaren kan se eller ta bort dem: rensa dem här.
+      if (plan.exclusions != null) writeEntry({ ...entry, plan: { ...plan, exclusions: null } })
       return { unavailable: true, savedAt: entry.savedAt }
     }
     const specs = occurrences.map((r) => {

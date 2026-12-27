@@ -98,7 +98,7 @@ export const FOODS = [
   { id: 'lagerblad', label: 'Lagerblad' },
   { id: 'fankal', label: 'Fänkål' },
   { id: 'bockhornsklover', label: 'Bockhornsklöver' },
-  { id: 'vinager', label: 'Vinäger', synonyms: ['balsamvinäger', 'ättika'] },
+  { id: 'vinager', label: 'Vinäger', synonyms: ['balsamvinäger'] },
   { id: 'kyckling', label: 'Kyckling' },
   { id: 'notkott', label: 'Nötkött', synonyms: ['högrev', 'nötfärs', 'köttfärs'] },
   { id: 'flask', label: 'Fläskkött', synonyms: ['fläskfilé', 'bacon', 'köttfärs'] },
@@ -186,14 +186,15 @@ function unknownProduct(id, name, { contains = [], foods = [], missing = MISSING
  * Sammansatt vara bedömd utifrån en namngiven referensprodukts ingrediensförteckning. Innehållet gäller
  * bara den produkten. `unknown` är grupper som förteckningen inte avgör (t.ex. laktoshalt).
  * Spårmärkning: källan visade ingen spårmärkning. Det är dokumenterat, men ingen garanti för att spår saknas.
+ * Har källan spårmärkning (`tracesText`) måste grupperna anges i `traceGroups`; annars stoppar valideringen.
  */
-function referenceProduct(id, name, reference, { contains = [], unknown = [], foods = [] } = {}) {
+function referenceProduct(id, name, reference, { contains = [], unknown = [], foods = [], traceGroups = [] } = {}) {
   const allergens = allStates('innehaller-inte')
   for (const g of unknown) allergens[g] = 'okant'
   for (const g of contains) allergens[g] = 'innehaller'
   return {
     id, name, basis: 'referensprodukt', allergens, foods, foodsUnknown: [],
-    traces: { status: reference.tracesText ? 'markt' : 'ingen-markning-i-kallan', groups: [] },
+    traces: { status: reference.tracesText ? 'markt' : 'ingen-markning-i-kallan', groups: reference.tracesText ? traceGroups : [] },
     reference,
   }
 }
@@ -234,9 +235,13 @@ export const INGREDIENTS = [
   unknownProduct('frysta-gronsaker', 'Frysta grönsaker', { missing: 'Blandningens innehåll är inte angivet och ingen produkt är kontrollerad.' }),
 
   // Kött, fisk, skaldjur och ägg
-  identity('kycklingfile', 'Kycklingfilé', { foods: ['kyckling'], ...PROCESSED, note: 'Kycklingfilé säljs ofta med saltlake.' }),
-  identity('kycklinglarfile', 'Kycklinglårfilé', { foods: ['kyckling'], ...PROCESSED, note: 'Kycklinglårfilé säljs ofta med saltlake.' }),
-  identity('kycklingfars', 'Kycklingfärs', { foods: ['kyckling'], ...PROCESSED }),
+  // Färsk råvara enligt det låsta underlaget: bedömningen avser kyckling utan tillsatser. Ingen produkt är
+  // kontrollerad, så en filé med tillsatt saltlake omfattas inte (salt och socker räknas därför som okända).
+  // Beslut för Elis: ska kycklingfilé, kycklinglårfilé och kycklingfärs i stället räknas som okända tills en
+  // produkt är kontrollerad, som kycklinglår med ben? Det minskar utbudet (t.ex. mjölkprotein 6 → 4 rätter).
+  identity('kycklingfile', 'Kycklingfilé', { foods: ['kyckling'], ...PROCESSED, note: 'Avser kycklingfilé utan tillsatser; ingen produkt är kontrollerad.' }),
+  identity('kycklinglarfile', 'Kycklinglårfilé', { foods: ['kyckling'], ...PROCESSED, note: 'Avser kycklinglårfilé utan tillsatser; ingen produkt är kontrollerad.' }),
+  identity('kycklingfars', 'Kycklingfärs', { foods: ['kyckling'], ...PROCESSED, note: 'Avser kycklingfärs utan tillsatser; ingen produkt är kontrollerad.' }),
   unknownProduct('kycklinglar-med-skinn-och-ben', 'Kycklinglår med skinn och ben', { foods: ['kyckling'], missing: 'Prisunderlaget (Garant Kycklinglår fryst) anger "87 % kyckling och saltlake". Saltlakens innehåll är inte kontrollerat.' }),
   identity('hogrev', 'Högrev', { foods: ['notkott'] }),
   identity('notfars', 'Nötfärs', { foods: ['notkott'] }),

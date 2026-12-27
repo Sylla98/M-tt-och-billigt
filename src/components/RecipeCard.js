@@ -41,10 +41,14 @@ function placeholderTone(title) {
   return PLACEHOLDER_TONES[sum % PLACEHOLDER_TONES.length]
 }
 
-export default function RecipeCard({ recipe, index, showFamilyFriendlyBadge = false, open = false, onToggle, onSwapRequest }) {
+// `exclusionInfo` (valfri, bara när planen har uteslutningar): { ok, references } där references är
+// ingrediens-id → referensprodukt som bedömningen bygger på (se src/utils/exclusions.js).
+export default function RecipeCard({ recipe, index, showFamilyFriendlyBadge = false, open = false, onToggle, onSwapRequest, exclusionInfo = null }) {
   // imgState: 'primary' → försöker vald bild, 'fallback' → fallback.jpg,
-  // 'none' → även fallback misslyckades, visa neutral platshållare
-  const [imgState, setImgState] = useState('primary')
+  // 'none' → även fallback misslyckades, visa neutral platshållare.
+  // En receptvariant har medvetet ingen bild (image: null), eftersom originalets bild visar det som tagits
+  // bort. Då visas platshållaren direkt.
+  const [imgState, setImgState] = useState(recipe.image === null ? 'none' : 'primary')
 
   // Kortets container – används för att scrolla in receptets början i vy
   // både när det öppnas OCH när det stängs (se effekten nedan).
@@ -153,6 +157,9 @@ export default function RecipeCard({ recipe, index, showFamilyFriendlyBadge = fa
   })
 
   const instructions = recipe.instructions || recipe.steps || []
+  const ingredientIds = (recipe.ingredients || []).map((ing) => (typeof ing === 'string' ? null : ing.ingredientId || null))
+  const references = exclusionInfo?.ok ? exclusionInfo.references || {} : {}
+  const hasReferences = ingredientIds.some((id) => id && references[id])
 
   const storage = recipe.storage ||
     [recipe.fridgeStorage && `Kyl: ${recipe.fridgeStorage}`,
@@ -191,10 +198,13 @@ export default function RecipeCard({ recipe, index, showFamilyFriendlyBadge = fa
           // Kontrollerad fallback (se placeholderTone ovan) – mjuk tematon,
           // receptnamnet i vanlig text. Ingen del av produktens visuella
           // identitet vilar på detta läge; det ska bara aldrig se trasigt ut.
-          <div className={`w-full h-full flex items-center justify-center px-6 ${placeholderTone(title)}`}>
+          <div className={`w-full h-full flex flex-col items-center justify-center gap-1 px-6 ${placeholderTone(title)}`}>
             <span className="text-sm font-semibold text-ink-light text-center leading-snug">
               {title}
             </span>
+            {recipe.variantOf && (
+              <span className="text-meta text-ink-light text-center">Ingen bild för den här varianten</span>
+            )}
           </div>
         )}
       </div>
@@ -217,6 +227,17 @@ export default function RecipeCard({ recipe, index, showFamilyFriendlyBadge = fa
 
         {servedWith && (
           <p className="text-meta text-ink-light mt-0.5">{servedWith}</p>
+        )}
+
+        {recipe.variantLabel && (
+          <p className="text-meta text-ink mt-1.5">
+            <span className="font-semibold">Anpassad variant:</span> {recipe.variantLabel}
+          </p>
+        )}
+        {exclusionInfo && !exclusionInfo.ok && (
+          <p className="text-meta text-danger font-semibold mt-1.5">
+            Uppfyller inte dina uteslutningar med nuvarande underlag. Byt rätt.
+          </p>
         )}
 
         {/* Action-rad: Barnvänligt + Visa/Dölj recept hör visuellt ihop som
@@ -279,6 +300,11 @@ export default function RecipeCard({ recipe, index, showFamilyFriendlyBadge = fa
       {/* Öppnat recept */}
       {open && (
         <div id={panelId} className="border-t border-line px-4 md:px-5 py-5">
+          {hasReferences && (
+            <p className="text-meta text-ink-light mb-4">
+              Där en produkt anges gäller bedömningen bara den produkten. Väljer du en annan, läs förpackningen.
+            </p>
+          )}
           {/* Desktop: 35 % ingredienser / 65 % instruktioner */}
           <div className="grid gap-6 lg:gap-10 lg:grid-cols-12">
             <div className="lg:col-span-4">
@@ -289,6 +315,11 @@ export default function RecipeCard({ recipe, index, showFamilyFriendlyBadge = fa
                 {ingredients.map((ing, i) => (
                   <li key={i} className="text-sm text-ink-light leading-snug">
                     {ing}
+                    {references[ingredientIds[i]] && (
+                      <span className="block text-meta text-ink-light">
+                        Bedömd utifrån {references[ingredientIds[i]]}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>
